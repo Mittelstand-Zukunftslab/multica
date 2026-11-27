@@ -11,7 +11,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -50,18 +50,20 @@ services:
       - backend
     environment:
       HOSTNAME: "0.0.0.0"
-  
+
   code-server-init:
     image: codercom/code-server:4.121.0
     restart: "no"
     user: "1000:1000"
     volumes:
       - code-server-home:/home/coder
-    entrypoint: ["/bin/bash", "-c"]
-    environment: 
+    entrypoint: [ "/bin/bash", "-c" ]
+    environment:
       - HERMES_HOME=/home/coder/.hermes
       - MULTICA_API_KEY=${MULTICA_API_KEY:-}
       - MULTICA_APP_URL=${MULTICA_APP_URL:-}
+      - MULTICA_BIN_DIR=/home/coder/.local/bin
+
     command:
       - |
         set -e
@@ -80,16 +82,34 @@ services:
         else
           echo "[init] Hermes Agent is already installed."
         fi
-        if [ -n "${MULTICA_API_KEY}" ] && [ -n "${MULTICA_APP_URL}" ]; then
-        if ! command -v multica >/dev/null 2>&1; then
+        export PATH=/home/coder/.local/bin:$$PATH
+        if [ ! -x /home/coder/.local/bin/multica ]; then
+          echo "[init] Installing Multica CLI..."
           curl -fsSL https://raw.githubusercontent.com/multica-ai/multica/main/scripts/install.sh | bash
+        else
+          echo "[init] Multica CLI is already installed."
         fi
+        if [ ! -x /home/coder/.local/bin/cursor-agent ]; then
+          echo "[init] Installing Cursor CLI..."
+          HOME=/home/coder bash -c '[ -x /home/coder/.local/bin/cursor-agent ] || (curl https://cursor.com/install -fsS | bash)'
+        else
+          echo "[init] Cursor CLI is already installed."
+        fi
+
+        mkdir -p /home/coder/entrypoint.d /home/coder/.multica
+        cat > /home/coder/entrypoint.d/10-multica-daemon.sh <<'EOF'
+        #!/bin/sh
+        export PATH=/home/coder/.local/bin:$$PATH
+        /home/coder/.local/bin/multica daemon start >> /home/coder/.multica/daemon.boot.log 2>&1 || true
+        EOF
+        chmod +x /home/coder/entrypoint.d/10-multica-daemon.sh
+        echo "[init] Multica daemon autostart script written."
+        if [ -n "${MULTICA_API_KEY}" ] && [ -n "${MULTICA_APP_URL}" ]; then        
         multica config set server_url "${MULTICA_APP_URL}"
         multica config set app_url "${MULTICA_APP_URL}"
         multica login --token "${MULTICA_API_KEY}"
         fi
 
-  # Install Multica CLI and login with daemon ``$ multica login --token mul_TOKEN``
   code-server:
     image: codercom/code-server:4.121.0
     restart: unless-stopped
@@ -104,14 +124,15 @@ services:
       - PASSWORD=${CODE_SERVER_PASSWORD}
       - TZ=${TZ}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-      - LM_STUDIO_API_KEY=${LM_STUDIO_API_KEY}
-      - LM_STUDIO_BASE_URL=${LM_STUDIO_BASE_URL}
+      - LM_STUDIO_API_KEY=${TENSORX_API_KEY}
+      - LM_STUDIO_BASE_URL=${TENSORX_BASE_URL}
       # for Hermes Agent
-      - LM_BASE_URL=${LM_STUDIO_BASE_URL}
-      - LM_API_KEY=${LM_STUDIO_API_KEY}
-      - HERMES_HOME=/home/coder/.hermes      
+      - LM_BASE_URL=${TENSORX_BASE_URL}
+      - LM_API_KEY=${TENSORX_API_KEY}
+      - ENTRYPOINTD=/home/coder/entrypoint.d
+      - CURSOR_API_KEY=${CURSOR_API_KEY}
+      - HERMES_HOME=/home/coder/.hermes
     user: "1000:1000"
-
 
 volumes:
   pgdata:
